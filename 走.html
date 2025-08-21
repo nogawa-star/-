@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>ムギ走</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            font-family: 'M PLUS Rounded 1c', sans-serif;
+            background-color: #f0f8ff; /* 明るい空の色 */
+        }
+        canvas {
+            display: block;
+            touch-action: none; /* iOSでのダブルタップズームを無効化 */
+            transition: background-color 1s ease; /* 背景色の変化を滑らかに */
+        }
+        #ui-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            pointer-events: none; /* UI要素がゲームの操作を妨げないように */
+        }
+        .ui-element {
+            pointer-events: auto; /* ボタンなどはクリックできるように */
+            background-color: rgba(255, 255, 255, 0.85);
+            padding: 1.5rem;
+            border-radius: 1rem;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            text-align: center;
+            max-width: 95%;
+        }
+        #score {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            font-size: 2rem;
+            color: white;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+            pointer-events: none;
+        }
+        .char-select-container {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 0.5rem;
+            margin-bottom: 1.5rem;
+        }
+        .char-option {
+            border: 4px solid transparent;
+            border-radius: 0.75rem;
+            padding: 0.5rem;
+            cursor: pointer;
+            transition: all 0.2s ease-in-out;
+        }
+        .char-option.selected {
+            border-color: #f97316; /* orange-500 */
+            transform: scale(1.1);
+            background-color: rgba(255, 228, 181, 0.5);
+        }
+        .char-option canvas {
+            width: 70px;
+            height: 50px;
+            background-color: transparent;
+        }
+    </style>
+</head>
+<body class="bg-sky-200">
+    <canvas id="gameCanvas"></canvas>
+    <div id="score">SCORE: 0</div>
+
+    <div id="ui-container">
+        <div id="startScreen" class="ui-element">
+            <h1 class="text-3xl md:text-5xl font-bold text-gray-800 mb-2">ムギ走</h1>
+            <p class="text-gray-600 mb-4">好きなキャラクターを選んでスタート！</p>
+            <div class="char-select-container">
+                <div class="char-option selected" data-char="mugi">
+                    <canvas id="mugi-preview"></canvas>
+                    <p class="font-bold text-sm">ムギ</p>
+                </div>
+                <div class="char-option" data-char="doyle">
+                    <canvas id="doyle-preview"></canvas>
+                    <p class="font-bold text-sm">ドイル</p>
+                </div>
+                <div class="char-option" data-char="kome">
+                    <canvas id="kome-preview"></canvas>
+                    <p class="font-bold text-sm">コメ</p>
+                </div>
+                <div class="char-option" data-char="harry">
+                    <canvas id="harry-preview"></canvas>
+                    <p class="font-bold text-sm">ハリー</p>
+                </div>
+            </div>
+            <button id="startButton" class="bg-orange-500 hover:bg-orange-700 text-white font-bold py-3 px-8 rounded-full text-xl transition-transform transform hover:scale-105">
+                スタート
+            </button>
+        </div>
+        <div id="gameOverScreen" class="ui-element hidden">
+            <h2 class="text-4xl font-bold text-red-500 mb-2">GAME OVER</h2>
+            <p class="text-xl text-gray-700 mb-4">最終スコア: <span id="finalScore">0</span></p>
+            <button id="restartButton" class="bg-green-500 hover:bg-green-700 text-white font-bold py-3 px-8 rounded-full text-xl transition-transform transform hover:scale-105">
+                キャラクターを選ぶ
+            </button>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // UI Elements
+        const scoreElement = document.getElementById('score');
+        const startScreen = document.getElementById('startScreen');
+        const gameOverScreen = document.getElementById('gameOverScreen');
+        const startButton = document.getElementById('startButton');
+        const restartButton = document.getElementById('restartButton');
+        const finalScoreElement = document.getElementById('finalScore');
+        const charOptions = document.querySelectorAll('.char-option');
+
+        let isGameRunning = false;
+        let animationFrameId;
+
+        // Game variables
+        let player, groundHeight, gravity, obstacles, gameSpeed, score, initialSpeed;
+        let legAnimation = 0;
+
+        // Character settings
+        const characterProfiles = {
+            mugi:  { type: 'cat', name: 'ムギ', body: '#d2691e', belly: '#f5deb3', stripe: '#8B4513' },
+            doyle: { type: 'cat', name: 'ドイル', body: '#deb887', belly: '#fffaf0', stripe: '#cd853f' },
+            kome:  { type: 'cat', name: 'コメ', body: '#ffffff', patch1: '#d2691e', patch2: '#333333' },
+            harry: { type: 'hedgehog', name: 'ハリー', body: '#D2B48C', face: '#FAEBD7', spine: '#B59A6A' }
+        };
+        let selectedChar = 'mugi';
+
+        // Stage settings
+        const stages = [
+            { threshold: 0,    sky: '#87ceeb', ground: '#78c850', name: '草原', obstacles: ['bush', 'stump'] },
+            { threshold: 1000, sky: '#B0C4DE', ground: '#A9A9A9', name: '町中', obstacles: ['hydrant', 'cone', 'flying_sign'] },
+            { threshold: 2000, sky: '#F0E68C', ground: '#D2B48C', name: '砂漠', obstacles: ['cactus_small', 'cactus_tall', 'rock'] },
+            { threshold: 3000, sky: '#4682b4', ground: '#6B4226', name: '夜の森', obstacles: ['mushroom', 'stump', 'flying_bat'] }
+        ];
+        let currentStageIndex = 0;
+
+        function initializeGameVariables() {
+            player = { x: 80, y: 0, width: 70, height: 50, velocityY: 0, isJumping: false, jumpsLeft: 2 };
+            groundHeight = 50;
+            gravity = 0.8;
+            obstacles = [];
+            initialSpeed = 5;
+            gameSpeed = initialSpeed;
+            score = 0;
+            currentStageIndex = 0;
+            canvas.style.backgroundColor = stages[0].sky;
+        }
+
+        // --- Drawing Functions ---
+        function drawCharacter(context, charKey, isAnimated) {
+            const profile = characterProfiles[charKey];
+            if (profile.type === 'cat') {
+                drawCat(context, profile, isAnimated);
+            } else if (profile.type === 'hedgehog') {
+                drawHedgehog(context, profile, isAnimated);
+            }
+        }
+
+        function drawCat(context, profile, isAnimated) {
+            const eyeColor = '#2f4f4f', noseColor = '#ffc0cb', whiteColor = '#ffffff';
+            context.clearRect(0, 0, context.canvas.width, context.canvas.height);
+            context.save();
+            if (isAnimated) {
+                context.translate(player.x, player.y);
+            } else {
+                context.translate(context.canvas.width / 2 - 35, context.canvas.height / 2 - 25);
+            }
+
+            // コメは小さく描画
+            if (profile.name === 'コメ') {
+                const scale = 0.9;
+                context.translate(player.width * (1-scale) / 2, player.height * (1-scale)/2 + 5);
+                context.scale(scale, scale);
+            }
+
+            const currentLegAnimation = isAnimated ? legAnimation : 5;
+            const legOffset = player && player.isJumping ? 0 : Math.sin(currentLegAnimation) * 4;
+            
+            if (profile.name === 'コメ') {
+                drawBodyParts(context, whiteColor, whiteColor, null, legOffset, profile);
+                context.fillStyle = profile.patch2;
+                context.beginPath(); context.ellipse(25, 25, 12, 8, Math.PI / 4, 0, Math.PI * 2); context.fill();
+                context.fillStyle = profile.patch1;
+                context.beginPath(); context.arc(55, 15, 10, 0, Math.PI * 2); context.fill();
+            } else {
+                drawBodyParts(context, profile.body, profile.belly, profile.stripe, legOffset, profile);
+            }
+            drawFace(context, eyeColor, noseColor, whiteColor);
+            context.restore();
+        }
+
+        function drawBodyParts(context, bodyColor, bellyColor, stripeColor, legOffset, profile) {
+            context.fillStyle = bodyColor;
+            context.beginPath(); context.ellipse(20, 40 + legOffset, 8, 10, Math.PI / 4, 0, Math.PI * 2); context.fill();
+            context.strokeStyle = bodyColor; context.lineWidth = 8;
+            context.beginPath(); context.moveTo(5, 28); context.bezierCurveTo(-15, 15, -10, 45, 5, 40); context.stroke();
+            
+            // 体型の調整
+            let bodyWidth = 28;
+            let bodyHeight = 14;
+            if (profile.name === 'ムギ') { // ぽっちゃり
+                bodyWidth = 29;
+                bodyHeight = 15;
+            } else if (profile.name === 'ドイル') { // スリム
+                bodyHeight = 13;
+            }
+
+            context.fillStyle = bodyColor;
+            context.beginPath(); context.ellipse(30, 30, bodyWidth, bodyHeight, 0, 0, Math.PI * 2); context.fill();
+            context.fillStyle = bellyColor;
+            context.beginPath(); context.ellipse(30, 35, bodyWidth - 3, bodyHeight - 6, 0, 0, Math.PI * 2); context.fill();
+            
+            context.fillStyle = bodyColor;
+            context.beginPath(); context.ellipse(45, 40 - legOffset, 8, 10, -Math.PI / 4, 0, Math.PI * 2); context.fill();
+            context.fillStyle = bodyColor;
+            context.beginPath(); context.arc(50, 20, 16, 0, Math.PI * 2); context.fill();
+            context.beginPath(); context.moveTo(42, 8); context.lineTo(38, 0); context.lineTo(48, 5); context.fill();
+            context.beginPath(); context.moveTo(58, 8); context.lineTo(62, 0); context.lineTo(52, 5); context.fill();
+            if (stripeColor) {
+                context.strokeStyle = stripeColor; context.lineWidth = 4;
+                context.beginPath(); context.moveTo(0, 38); context.lineTo(10, 42); context.stroke();
+                context.beginPath(); context.moveTo(20, 20); context.lineTo(25, 38); context.stroke();
+                context.beginPath(); context.moveTo(32, 18); context.lineTo(38, 38); context.stroke();
+                context.beginPath(); context.moveTo(45, 10); context.lineTo(42, 15); context.stroke();
+                context.beginPath(); context.moveTo(55, 10); context.lineTo(58, 15); context.stroke();
+            }
+        }
+
+        function drawFace(context, eyeColor, noseColor, whiteColor) {
+            context.fillStyle = whiteColor;
+            context.beginPath(); context.ellipse(55, 25, 8, 6, 0, 0, Math.PI * 2); context.fill();
+            context.fillStyle = eyeColor;
+            context.beginPath(); context.arc(48, 18, 2.5, 0, Math.PI * 2); context.arc(58, 18, 2.5, 0, Math.PI * 2); context.fill();
+            context.fillStyle = whiteColor;
+            context.beginPath(); context.arc(49, 17, 0.8, 0, Math.PI * 2); context.arc(59, 17, 0.8, 0, Math.PI * 2); context.fill();
+            context.fillStyle = noseColor;
+            context.beginPath(); context.moveTo(53, 23); context.lineTo(57, 23); context.lineTo(55, 25); context.closePath(); context.fill();
+            context.strokeStyle = '#333'; context.lineWidth = 0.5;
+            context.beginPath();
+            context.moveTo(63, 23); context.lineTo(70, 21);
+            context.moveTo(63, 26); context.lineTo(72, 26);
+            context.moveTo(63, 29); context.lineTo(70, 31);
+            context.stroke();
+        }
+
+        function drawHedgehog(context, profile, isAnimated) {
+            context.clearRect(0, 0, context.canvas.width, context.canvas.height);
+            context.save();
+            if (isAnimated) {
+                context.translate(player.x, player.y);
+                if (player.isJumping) {
+                    const rotation = (score % 360) * (Math.PI / 180) * (gameSpeed / 2);
+                    context.translate(player.width / 2, player.height / 2);
+                    context.rotate(rotation);
+                    context.translate(-player.width / 2, -player.height / 2);
+                }
+            } else {
+                context.translate(context.canvas.width / 2 - 35, context.canvas.height / 2 - 25);
+            }
+            if (player && player.isJumping && isAnimated) {
+                context.fillStyle = profile.spine;
+                context.beginPath(); context.arc(35, 25, 20, 0, Math.PI * 2); context.fill();
+            } else {
+                context.fillStyle = profile.spine;
+                context.beginPath();
+                const spikes = 15, outerRadius = 25, innerRadius = 18, centerX = 30, centerY = 28;
+                for (let i = 0; i < spikes * 2; i++) {
+                    const radius = i % 2 === 0 ? outerRadius : innerRadius;
+                    const angle = (i / (spikes * 2)) * Math.PI * 2 - Math.PI / 2;
+                    const x = centerX + Math.cos(angle) * radius;
+                    const y = centerY + Math.sin(angle) * radius;
+                    if (i === 0) context.moveTo(x, y); else context.lineTo(x, y);
+                }
+                context.closePath(); context.fill();
+                context.fillStyle = profile.body;
+                context.beginPath(); context.ellipse(35, 35, 25, 15, 0, Math.PI, Math.PI * 2); context.fill();
+                context.fillStyle = profile.face;
+                context.beginPath(); context.moveTo(55, 30); context.lineTo(70, 35); context.lineTo(55, 40); context.closePath(); context.fill();
+                context.fillStyle = '#2f4f4f';
+                context.beginPath(); context.arc(60, 33, 2, 0, Math.PI * 2); context.fill();
+                context.fillStyle = '#333';
+                context.beginPath(); context.arc(70, 35, 2.5, 0, Math.PI * 2); context.fill();
+                const legOffset = isAnimated ? Math.sin(legAnimation) * 2 : 0;
+                context.fillStyle = profile.body;
+                context.beginPath();
+                context.ellipse(30, 48 + legOffset, 5, 3, 0, 0, Math.PI * 2);
+                context.ellipse(50, 48 - legOffset, 5, 3, 0, 0, Math.PI * 2);
+                context.fill();
+            }
+            context.restore();
+        }
+
+        function drawPlayer() {
+            legAnimation = (legAnimation + 0.5) % 10;
+            drawCharacter(ctx, selectedChar, true);
+        }
+        
+        function drawObstacles() {
+            obstacles.forEach(obstacle => {
+                ctx.save();
+                ctx.translate(obstacle.x, canvas.height - groundHeight);
+                switch (obstacle.type) {
+                    case 'bush':
+                        ctx.fillStyle = '#228B22';
+                        ctx.beginPath();
+                        ctx.arc(obstacle.width / 2, 0, obstacle.width / 2, Math.PI, 0);
+                        ctx.arc(obstacle.width * 0.2, -obstacle.height * 0.2, obstacle.width / 3, Math.PI, 0);
+                        ctx.arc(obstacle.width * 0.8, -obstacle.height * 0.2, obstacle.width / 3, Math.PI, 0);
+                        ctx.fill();
+                        break;
+                    case 'stump':
+                        ctx.fillStyle = '#8B4513';
+                        ctx.fillRect(0, -obstacle.height, obstacle.width, obstacle.height);
+                        ctx.fillStyle = '#A0522D';
+                        ctx.beginPath();
+                        ctx.ellipse(obstacle.width/2, -obstacle.height, obstacle.width/2, 5, 0, 0, Math.PI * 2);
+                        ctx.fill();
+                        break;
+                    case 'hydrant':
+                        ctx.fillStyle = '#DC143C';
+                        ctx.fillRect(obstacle.width * 0.2, -obstacle.height, obstacle.width * 0.6, obstacle.height);
+                        ctx.fillRect(0, -obstacle.height * 0.9, obstacle.width, obstacle.height * 0.2);
+                        ctx.beginPath();
+                        ctx.arc(obstacle.width / 2, -obstacle.height, obstacle.width/3, 0, Math.PI * 2);
+                        ctx.fill();
+                        break;
+                    case 'cone':
+                        ctx.fillStyle = '#FF4500';
+                        ctx.beginPath();
+                        ctx.moveTo(0, 0);
+                        ctx.lineTo(obstacle.width / 2, -obstacle.height);
+                        ctx.lineTo(obstacle.width, 0);
+                        ctx.closePath();
+                        ctx.fill();
+                        ctx.fillStyle = 'white';
+                        ctx.fillRect(0, -obstacle.height * 0.6, obstacle.width, obstacle.height * 0.2);
+                        break;
+                    case 'cactus_small':
+                        ctx.fillStyle = '#2E8B57';
+                        ctx.fillRect(obstacle.width * 0.3, -obstacle.height, obstacle.width * 0.4, obstacle.height);
+                        ctx.fillRect(0, -obstacle.height * 0.7, obstacle.width, obstacle.width * 0.4);
+                        break;
+                    case 'cactus_tall':
+                        ctx.fillStyle = '#2E8B57';
+                        ctx.fillRect(obstacle.width * 0.3, -obstacle.height, obstacle.width * 0.4, obstacle.height);
+                        ctx.fillRect(obstacle.width * 0.7, -obstacle.height * 0.8, obstacle.width * 0.3, obstacle.width * 0.4);
+                        ctx.fillRect(0, -obstacle.height * 0.5, obstacle.width * 0.3, obstacle.width * 0.4);
+                        break;
+                    case 'rock':
+                        ctx.fillStyle = '#808080';
+                        ctx.beginPath();
+                        ctx.moveTo(0,0);
+                        ctx.lineTo(obstacle.width * 0.2, -obstacle.height * 0.8);
+                        ctx.lineTo(obstacle.width * 0.8, -obstacle.height);
+                        ctx.lineTo(obstacle.width, 0);
+                        ctx.closePath();
+                        ctx.fill();
+                        break;
+                    case 'mushroom':
+                        ctx.fillStyle = '#8B4513';
+                        ctx.fillRect(obstacle.width * 0.3, -obstacle.height * 0.6, obstacle.width * 0.4, obstacle.height * 0.6);
+                        ctx.fillStyle = 'red';
+                        ctx.beginPath();
+                        ctx.arc(obstacle.width/2, -obstacle.height*0.5, obstacle.width/2, Math.PI, 0);
+                        ctx.fill();
+                        break;
+                    case 'flying_sign':
+                    case 'flying_bat':
+                        ctx.translate(0, obstacle.y - (canvas.height - groundHeight));
+                        ctx.fillStyle = obstacle.type === 'flying_sign' ? '#DAA520' : '#333';
+                        ctx.fillRect(0, 0, obstacle.width, obstacle.height);
+                        if (obstacle.type === 'flying_bat') {
+                            ctx.beginPath();
+                            ctx.moveTo(0, obstacle.height/2);
+                            ctx.lineTo(-10, 0);
+                            ctx.lineTo(0,0);
+                            ctx.moveTo(obstacle.width, obstacle.height/2);
+                            ctx.lineTo(obstacle.width + 10, 0);
+                            ctx.lineTo(obstacle.width, 0);
+                            ctx.fill();
+                        }
+                        break;
+                }
+                ctx.restore();
+            });
+        }
+
+        function drawGround() {
+            const stage = stages[currentStageIndex];
+            ctx.fillStyle = stage.ground;
+            ctx.fillRect(0, canvas.height - groundHeight, canvas.width, groundHeight);
+        }
+
+        // --- Game Logic ---
+        function update() {
+            if (!isGameRunning) return;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            player.velocityY += gravity;
+            player.y += player.velocityY;
+            if (player.y + player.height > canvas.height - groundHeight) {
+                player.y = canvas.height - groundHeight - player.height;
+                player.velocityY = 0;
+                if (player.isJumping) player.jumpsLeft = 2;
+                player.isJumping = false;
+            }
+            obstacles.forEach(o => { o.x -= gameSpeed; });
+            obstacles = obstacles.filter(o => o.x + o.width > 0);
+            
+            // 障害物の出現間隔をランダム化
+            if (obstacles.length === 0 || obstacles[obstacles.length - 1].x < canvas.width - (300 + Math.random() * (canvas.width * 0.4))) {
+                const stage = stages[currentStageIndex];
+                const type = stage.obstacles[Math.floor(Math.random() * stage.obstacles.length)];
+                const newObstacle = { x: canvas.width, type: type };
+
+                if (type.startsWith('flying')) {
+                    newObstacle.width = 60 + Math.random() * 40;
+                    newObstacle.height = 40 + Math.random() * 20;
+                    newObstacle.y = canvas.height - groundHeight - 90 - Math.random() * 120;
+                } else {
+                    newObstacle.width = 30 + Math.random() * 40;
+                    newObstacle.height = 30 + Math.random() * 60;
+                }
+                obstacles.push(newObstacle);
+            }
+            const nextStage = stages[currentStageIndex + 1];
+            if (nextStage && score >= nextStage.threshold) {
+                currentStageIndex++;
+                canvas.style.backgroundColor = stages[currentStageIndex].sky;
+            }
+            drawGround();
+            drawPlayer();
+            drawObstacles();
+            if (checkCollision()) { gameOver(); return; }
+            score++;
+            gameSpeed = initialSpeed + Math.floor(score / 500);
+            scoreElement.textContent = `SCORE: ${score}`;
+            animationFrameId = requestAnimationFrame(update);
+        }
+
+        function checkCollision() {
+            for (const obstacle of obstacles) {
+                const obsY = obstacle.type.startsWith('flying') ? obstacle.y : canvas.height - groundHeight - obstacle.height;
+                const obsHeight = obstacle.type.startsWith('flying') ? obstacle.height : obstacle.height;
+                if (
+                    player.x < obstacle.x + obstacle.width &&
+                    player.x + player.width > obstacle.x &&
+                    player.y < obsY + obsHeight &&
+                    player.y + player.height > obsY
+                ) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        function jump() {
+            if (isGameRunning && player.jumpsLeft > 0) {
+                player.velocityY = -18;
+                player.isJumping = true;
+                player.jumpsLeft--;
+            }
+        }
+
+        // --- Game State Control ---
+        function showStartScreen() {
+            gameOverScreen.classList.add('hidden');
+            startScreen.classList.remove('hidden');
+        }
+
+        function startGame() {
+            initializeGameVariables();
+            resizeCanvas();
+            isGameRunning = true;
+            startScreen.classList.add('hidden');
+            gameOverScreen.classList.add('hidden');
+            scoreElement.classList.remove('hidden');
+            scoreElement.textContent = 'SCORE: 0';
+            update();
+        }
+
+        function gameOver() {
+            isGameRunning = false;
+            cancelAnimationFrame(animationFrameId);
+            gameOverScreen.classList.remove('hidden');
+            scoreElement.classList.add('hidden');
+            finalScoreElement.textContent = score;
+        }
+
+        // --- Event Handlers ---
+        function handleInput(e) { e.preventDefault(); jump(); }
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            if (player) player.y = canvas.height - groundHeight - player.height;
+            if (!isGameRunning) drawGround();
+        }
+        
+        // --- Event Listeners Setup ---
+        window.addEventListener('resize', resizeCanvas);
+        canvas.addEventListener('mousedown', handleInput);
+        canvas.addEventListener('touchstart', handleInput);
+        document.addEventListener('keydown', (e) => { if (e.code === 'Space' || e.key === ' ') handleInput(e); });
+        startButton.addEventListener('click', startGame);
+        restartButton.addEventListener('click', showStartScreen);
+        charOptions.forEach(option => {
+            option.addEventListener('click', () => {
+                charOptions.forEach(o => o.classList.remove('selected'));
+                option.classList.add('selected');
+                selectedChar = option.dataset.char;
+            });
+        });
+
+        // --- Initial Setup ---
+        function drawPreviews() {
+            Object.keys(characterProfiles).forEach(charKey => {
+                const previewCanvas = document.getElementById(`${charKey}-preview`);
+                if (previewCanvas) {
+                    const previewCtx = previewCanvas.getContext('2d');
+                    previewCanvas.width = 70;
+                    previewCanvas.height = 50;
+                    drawCharacter(previewCtx, charKey, false);
+                }
+            });
+        }
+        
+        initializeGameVariables();
+        resizeCanvas();
+        drawPreviews();
+    </script>
+</body>
+</html>
